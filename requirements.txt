@@ -1,0 +1,13 @@
+numpy
+scipy
+scikit-learn      # SVM / MLP baselines only
+pandas
+pyarrow
+pillow
+matplotlib
+mediapipe         # landmark extraction (Python 3.12; no wheel for 3.14)
+opencv-python
+requests
+fastapi
+uvicorn
+python-multipart

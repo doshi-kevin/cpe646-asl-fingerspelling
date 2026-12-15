@@ -1,0 +1,103 @@
+﻿\documentclass[10pt]{article}
+\usepackage[margin=0.75in]{geometry}
+\usepackage{graphicx,booktabs,amsmath,amssymb,caption,subcaption,hyperref,enumitem,microtype}
+\graphicspath{{figs/}}
+\captionsetup{font=small,labelfont=bf,skip=3pt}
+\setlist{itemsep=0pt,topsep=2pt}
+\setlength{\parskip}{3pt}\setlength{\parindent}{0pt}
+\title{\vspace{-1.2cm}\textbf{Real-Time ASL Fingerspelling Recognition Using Hand-Landmark Features:\\ From-Scratch kNN, Gaussian Bayes and PCA + Fisher LDA versus SVM and MLP}\vspace{-0.3cm}}
+\author{Kevin Doshi \quad Sanjavan Ghodasara\\ CpE 646 Pattern Recognition and Classification, Prof.\ Hong Man, Stevens Institute of Technology, Fall 2026}
+\date{}
+\begin{document}\maketitle\vspace{-0.6cm}
+
+\section*{Abstract}
+\textbf{Objective.} We recognise the 24 static letters of the ASL fingerspelling alphabet (J and Z need motion) and study which features and classifiers separate confusable letters best.
+\textbf{Tools and approach.} We compare two feature pipelines: raw pixels (Sign Language MNIST) and 21 MediaPipe hand landmarks turned into a 39-dimensional feature vector that we designed to be invariant to translation, scale and rotation. kNN, Gaussian Bayes (cases 1--3) and PCA + Fisher LDA are implemented from scratch in NumPy (only \texttt{eigh}/\texttt{inv} are used from the library); scikit-learn's SVM and MLP serve only as baselines. A browser-based demo (React/shadcn-ui front end, FastAPI back end) adds temporal smoothing for live spelling.
+\textbf{Results.} On landmark features our from-scratch kNN reaches 95.5\% and Gaussian Bayes (case 3) 95.1\% test accuracy (SVM baseline 97.3\%); with 90$^\circ$ in-plane rotation of the test hands the invariant features keep 95.5\% while raw coordinates fall to 22.6\%. On pixels the best from-scratch classifier (Gaussian Bayes case 3 on PCA-60) reaches 84.5\% on the official, distribution-shifted test set (SVM baseline 87.3\%). We make no signer-independent claim: our landmark splits are random per image.
+
+\section{Data and experimental protocol}
+\textbf{Pixels.} Sign Language MNIST (Kaggle; we used the Hugging Face mirror \texttt{Voxel51/American-Sign-Language-MNIST}, rebuilt into the original 27{,}455 train / 7{,}172 test split with a byte-size alignment check): 28$\times$28 grayscale, 24 classes. Hyper-parameters ($k$, PCA dimension) were chosen on a seeded (646) stratified 80/20 split of the training set; final models were trained on the full training set and scored once on the official test set.
+\textbf{Landmarks.} The 87k-image Kaggle ASL Alphabet set could not be downloaded without credentials, so we used a public 10{,}873-image ASL photo set (\texttt{Marxulia/asl\_sign\_languages\_alphabets\_v03}, Hugging Face). After dropping J/Z (10{,}033 images), MediaPipe Hand Landmarker found a hand in 7{,}945 (79\%); only these are used (about 260--360 per letter). We used a seeded (646) stratified 70/30 split (5{,}560 / 2{,}385). \emph{The split is per image, not per signer}, and we do not know whether the photo set contains near-duplicates, so these accuracies may be optimistic for new signers. Detections labelled with the minority handedness are mirrored in $x$ so all hands look alike. Features are standardised with training-set statistics.
+
+\section{Methods}
+\subsection{Classifiers written from scratch (NumPy)}
+Formulations follow Duda, Hart and Stork \cite{duda}.
+\textbf{kNN:} Euclidean distance, majority vote over $k$ neighbours (ties by summed distance); we also implement the density form $p_n(\mathbf x)=(k_n/n)/V_n$.
+\textbf{Gaussian Bayes:} $g_i(\mathbf x)=\ln p(\mathbf x|\omega_i)+\ln P(\omega_i)$ with case 1 ($\Sigma_i=\sigma^2I$), case 2 (shared pooled $\Sigma$) and case 3 (per-class $\Sigma_i+\epsilon I$, quadratic boundaries).
+\textbf{PCA:} scatter matrix $S=\sum_k(\mathbf x_k-\mathbf m)(\mathbf x_k-\mathbf m)^\top$, \texttt{numpy.linalg.eigh}, projection $a=\mathbf e^\top(\mathbf x-\mathbf m)$.
+\textbf{Fisher LDA:} $S_W=\sum_i S_i$, $S_B=\sum_i n_i(\mathbf m_i-\mathbf m)(\mathbf m_i-\mathbf m)^\top$; the top $c-1$ eigenvectors of $S_W^{-1}S_B$ give the projection (for two classes $\mathbf w=S_W^{-1}(\mathbf m_1-\mathbf m_2)$); classification uses a shared-covariance Gaussian rule in the projected space. ``PCA + LDA'' applies PCA first (Fisherfaces \cite{fisherfaces}) to keep $S_W$ non-singular.
+Baselines: scikit-learn RBF-SVM ($C{=}10$) and MLP (hidden layers 128--64 on landmarks, 256--128 on PCA-60 pixels).
+
+\subsection{Invariant landmark features (our design)}
+From the 21 landmarks $\mathbf p_0..\mathbf p_{20}$ ($\mathbf p_0$ wrist, $\mathbf p_9$ middle-finger MCP) we compute $D=39$ values using only differences of points: 10 fingertip--fingertip distances, 5 tip--wrist distances, 5 tip--own-MCP distances (finger curl), all divided by the palm length $s=\|\mathbf p_9-\mathbf p_0\|$; 15 joint angles (three per finger, $\arccos$ of normalised dot products of adjacent bone vectors); and 4 angles between adjacent finger axes (MCP$\to$tip).
+\emph{Invariance:} translation cancels in every difference; dividing by $s$ cancels uniform scale; for any rotation $R$, $\|R\mathbf a-R\mathbf b\|=\|\mathbf a-\mathbf b\|$ and $\langle R\mathbf a,R\mathbf b\rangle=\langle\mathbf a,\mathbf b\rangle$, so distances and angles are unchanged (we verify numerically to $3\times10^{-15}$). Two ablations isolate the benefit: wrist-centred, palm-scaled coordinates (63-D, translation+scale invariant only) and raw $(x,y)$ coordinates (42-D).
+
+\subsection{Demo and temporal smoothing}
+MediaPipe runs in the browser; landmarks go to a FastAPI service that runs the same pipeline and all classifiers. A confidence-weighted sliding-window vote (window $W$) suppresses flicker, and a letter is appended to the word only after being stable for $h$ frames (the hand must leave the frame to repeat a letter).
+
+\section{Results}
+\begin{table}[h]\centering\small
+\begin{tabular}{@{}llrr@{}}\toprule
+Features & Classifier & Test acc.\ (\%) & Macro-F1\\\midrule
+\multicolumn{4}{@{}l}{\emph{Landmarks, 39-D invariant (2{,}385 test images)}}\\
+ & kNN ($k{=}5$), scratch & 95.51 & 0.954\\
+ & Gaussian Bayes case 1 / 2 / 3, scratch & 82.18 / 87.88 / 95.14 & 0.820 / 0.875 / 0.949\\
+ & PCA(30) + Fisher LDA, scratch & 87.92 & 0.875\\
+ & SVM (RBF) / MLP, baselines & 97.32 / 96.86 & 0.973 / 0.969\\\midrule
+\multicolumn{4}{@{}l}{\emph{Pixels, Sign Language MNIST (7{,}172 official test images)}}\\
+ & kNN raw pixels ($k{=}1$) / on PCA-60, scratch & 81.19 / 82.18 & 0.802 / 0.813\\
+ & Gaussian Bayes case 1 / 2 / 3 on PCA-60, scratch & 37.05 / 62.02 / 84.51 & 0.354 / 0.602 / 0.834\\
+ & PCA(150) + Fisher LDA, scratch & 60.60 & 0.597\\
+ & SVM (RBF) / MLP on PCA-60, baselines & 87.31 / 81.71 & 0.860 / 0.795\\\bottomrule
+\end{tabular}\caption{Test accuracy of every classifier. Single seeded split, so no confidence intervals; on 2{,}385 test images one standard error is about 0.4 points at 95\%, so differences below $\sim$1 point (e.g.\ kNN vs.\ Bayes case 3) are not significant.}\label{tab:main}
+\end{table}
+
+\textbf{Landmark vs.\ pixel features.} With the same classifiers, landmark features are far stronger (kNN 95.5\% vs.\ 82.2\%) because they discard background, skin tone and lighting. The two test sets differ (different data), so the gap is indicative rather than a controlled comparison; the Sign Language MNIST test set also comes from a shifted distribution: validation accuracy within the training set reached 99.9\% for kNN ($k{=}1$) but the official test accuracy is 81.2\%, which indicates near-duplicate images in the training data (we understand the dataset was generated by augmenting a small set of source images; we did not verify this) and warns against tuning on random training splits. This shift also explains why PCA + LDA (60.6\%) generalises worst: a linear projection fitted to the training distribution does not transfer.
+
+\textbf{Covariance model matters.} On both feature sets accuracy rises monotonically from case 1 to case 2 to case 3 (landmarks 82.2$\to$87.9$\to$95.1\%; pixels 37.1$\to$62.0$\to$84.5\%): class-conditional covariances differ strongly (letters involve different finger coordination), so a shared covariance (equivalently the linear boundaries of Fisher LDA, which land at 87.9\% here) is too restrictive, while 24 per-class covariances are still estimable with a small ridge $\epsilon I$ (about 230 samples per class in 39 dimensions for landmarks, about 1{,}100 in 60 dimensions for pixels).
+
+\begin{figure}[t]\centering
+\begin{subfigure}{0.49\linewidth}\includegraphics[width=\linewidth]{lm_rotation.png}\caption{kNN accuracy vs.\ in-plane rotation of test hands (trained upright).}\end{subfigure}
+\begin{subfigure}{0.49\linewidth}\includegraphics[width=\linewidth]{lm_ablation.png}\caption{Feature ablation (upright test hands).}\end{subfigure}
+\caption{Value of the invariant features. At 90$^\circ$ rotation kNN keeps 95.5\% with our features, 50.8\% with centred+scaled coordinates and 22.6\% with raw coordinates; SVM: 97.3 / 66.3 / 29.5\%. Even with no rotation, our features beat the alternatives for kNN (95.5 vs.\ 77.9 vs.\ 62.5\%) and LDA.}\label{fig:rot}
+\end{figure}
+
+\textbf{Feature ablation and invariance (Fig.~\ref{fig:rot}).} Invariance is exact by construction, so the flat curve is a sanity check rather than a discovery; the informative part is the upright ablation: our features beat raw landmarks for every classifier; the gap is smallest for the MLP (96.9 vs.\ 93.8\%, it can learn the normalisation itself) and for Gaussian Bayes case 3 (95.1 vs.\ 94.1\% on centred and 90.6\% on raw coordinates), and largest for kNN, case 1/2 Bayes and LDA, which cannot. The most discriminative single features by Fisher ratio were the index-finger PIP angle (8.99), ring--pinky tip distance (6.93) and middle--ring tip distance (5.81).
+
+\begin{figure}[t]\centering
+\includegraphics[width=0.40\linewidth]{lm_cm_kNN_k_5.png}\hfill
+\includegraphics[width=0.40\linewidth]{mnist_cm_Gaussian_Bayes_case_3_on_PCA_60.png}
+\caption{Row-normalised confusion matrices: kNN on landmark features (left) and Gaussian Bayes case 3 on pixel PCA-60 (right). Remaining plots (every classifier, PCA spectrum, PCA/LDA scatter) are in \texttt{results/figs}.}\label{fig:cm}
+\end{figure}
+
+\textbf{Confusable letters (Fig.~\ref{fig:cm}).} On pixels the classic pairs dominate: the top confusions of the best kNN are U/V (136 errors), R/U (84), M/S (84) and M/N (79) (hand shapes whose fingers differ by a few pixels at 28$\times$28). On landmarks, M/N and U/V are largely resolved (kNN per-letter recall: M 97.1\%, N 93.2\%, U 99.0\%, V 96.1\%), and the remaining top confusions are G/Q (15 errors for kNN), R/U and H/P. G/Q and H/P are letter pairs whose main difference is the \emph{global orientation} of a very similar hand shape (e.g.\ G is signed sideways and Q pointing down), which is exactly the information our rotation-invariant features remove. This is a real trade-off: invariance buys robustness to camera roll but costs these pairs; adding one orientation feature (e.g.\ the wrist-to-MCP direction angle) is the obvious next step, but we did not test it, so this explanation is a hypothesis consistent with the confusion matrices, not a proven cause. The SVM resolves most of them (G/Q errors 15$\to$4).
+
+\textbf{Temporal smoothing.} In a simulation (30-frame streams of one letter, frames drawn independently from the test set, kNN) per-frame accuracy rises from 95.5\% ($W{=}1$) to 99.3\% ($W{=}3$), 99.9\% ($W{=}5$) and 100\% ($W{=}15$). This is an \emph{optimistic upper bound} because real frame errors are correlated (a hard pose stays hard). We checked the live pipeline end to end (browser MediaPipe $\rightarrow$ API $\rightarrow$ smoothing $\rightarrow$ spelled word, about 12 classifications/s) by feeding the browser a video of a still hand photo, which spelled the correct letter; we did \emph{not} run a systematic live-signing evaluation or cross-signer test.
+
+\section{Related work}
+Pugeault and Bowden \cite{pugeault} recognised the ASL alphabet in real time from Kinect colour+depth using Gabor filters and random forests, showing that appearance features need substantial hand-shape variation and depth; our landmark route replaces appearance with geometry. MediaPipe Hands \cite{mediapipe} predicts 21 keypoints on-device and is our only learned component besides the baselines; we treat its outputs as measurements and build the discriminative features ourselves. Belhumeur et al.\ \cite{fisherfaces} showed that PCA followed by Fisher LDA beats plain PCA when lighting varies, motivating our PCA+LDA; we find the opposite ordering on shifted pixel data, reminding that LDA's advantage depends on matched train/test distributions. Cortes and Vapnik \cite{svm} introduced the soft-margin SVM, our strongest baseline; its edge over our scratch classifiers on landmarks is 1.8 points (kNN) and 2.2 points (Bayes case 3).
+
+\section{What was and was not done}
+Done: all three scratch classifiers (plus Bayes cases 1--3 and a kNN density estimator), PCA, MediaPipe extraction, the invariant feature design with ablations, SVM/MLP baselines, confusion matrices for every classifier, smoothing study, and the working demo UI. \emph{Not done / limitations:} the Kaggle ASL Alphabet set and our own cross-signer recordings were not used (no signer-independent result), only 79\% of photos yielded landmarks, J/Z are excluded, no orientation feature was tested, the validation protocol for pixels is inflated by near-duplicates, and the demo has not been evaluated with real signers. No code was downloaded other than the libraries listed below.
+
+\section{How to compile and run}
+Python 3.12 (MediaPipe has no 3.14 wheels), Node $\ge$18. Libraries: numpy, scipy, scikit-learn (baselines only), mediapipe, opencv, matplotlib, pandas, pyarrow, pillow, fastapi, uvicorn. \textbf{Data is not submitted.}\\
+\texttt{python -m venv .venv \&\& .venv/Scripts/pip install -r requirements.txt}\\
+Place the datasets in \texttt{data/} as described in \texttt{README.md} (download links and the \texttt{hand\_landmarker.task} model URL are given there), then run \texttt{bash run\_all.sh} (\texttt{00}--\texttt{03} scripts; reproduces every number and figure, seed 646). Demo: \texttt{cd web \&\& npm install \&\& npm run build}, then \texttt{uvicorn api.main:app --port 8000} and open \texttt{http://localhost:8000}. The core library is \texttt{src/pr646} (\texttt{knn.py, bayes.py, pca.py, lda.py, features.py, smoothing.py}). Report: \texttt{pdflatex report.tex} in \texttt{report/}. Third-party code: MediaPipe Hand Landmarker (model file from Google), scikit-learn SVC/MLPClassifier for baselines, shadcn/ui components (generated by its CLI) in \texttt{web/}; everything else is ours.
+
+\section{Contribution of each team member}
+This project was a two-person effort with an equal split of the work (50\% / 50\%).\\
+\textbf{1. Kevin Doshi (50\%)} -- from-scratch classifiers (kNN, Gaussian Bayes cases 1--3, PCA, Fisher LDA) and the evaluation code; pixel-feature experiments on Sign Language MNIST; confusion-matrix analysis; the FastAPI back end; report sections on methods and results.\\
+\textbf{2. Sanjavan Ghodasara (50\%)} -- MediaPipe landmark extraction and the invariant feature design with its ablation and rotation tests; SVM/MLP baselines; temporal smoothing; the React/shadcn-ui front end and live webcam demo; report sections on data, related work and running the code.
+\begin{thebibliography}{9}\small
+\bibitem{duda} R.~Duda, P.~Hart, D.~Stork, \emph{Pattern Classification}, 2nd ed., Wiley, 2001.
+\bibitem{pugeault} N.~Pugeault, R.~Bowden, ``Spelling it out: Real-time ASL fingerspelling recognition,'' ICCV Workshops, 2011.
+\bibitem{mediapipe} F.~Zhang et al., ``MediaPipe Hands: On-device real-time hand tracking,'' arXiv:2006.10214, 2020.
+\bibitem{fisherfaces} P.~Belhumeur, J.~Hespanha, D.~Kriegman, ``Eigenfaces vs.\ Fisherfaces: Recognition using class specific linear projection,'' IEEE TPAMI 19(7), 1997.
+\bibitem{svm} C.~Cortes, V.~Vapnik, ``Support-vector networks,'' Machine Learning 20(3), 1995.
+\end{thebibliography}
+\end{document}
+
+
+
+
