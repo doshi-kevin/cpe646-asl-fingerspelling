@@ -4,6 +4,8 @@
 1. Kevin Doshi
 2. Sanjavan Ghodasara
 
+**GitHub repository:** https://github.com/doshi-kevin/cpe646-asl-fingerspelling (private; add the grader as a collaborator or switch to public if required)
+
 Kevin Doshi, Sanjavan Ghodasara. The graded deliverables are `report/report.pdf` (built from `report/report.tex`) and this source code. No data, libraries or executables are included.
 
 ## Layout
@@ -50,5 +52,6 @@ For front-end development: `cd web && npm run dev` (proxies `/api` to port 8000)
 
 ## Third-party material
 MediaPipe Hand Landmarker (Google, model file above); scikit-learn SVC/MLPClassifier (baselines); shadcn/ui components generated into `web/src/components/ui` by the shadcn CLI. Datasets are public mirrors on Hugging Face (see table).
+
 
 
