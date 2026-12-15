@@ -16,6 +16,9 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 app = FastAPI(title="CpE646 ASL fingerspelling")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 _cache = {}
+MAX_UPLOAD_BYTES = 8 * 1024 * 1024
+MAX_PIXELS = 4096 * 4096
+Image.MAX_IMAGE_PIXELS = MAX_PIXELS
 
 def landmark_bundle():
     if "lm" not in _cache: _cache["lm"] = pickle.load(open(f"{ROOT}/models/landmark_models.pkl", "rb"))
@@ -68,7 +71,15 @@ def predict_landmarks(body: LM):
 
 @app.post("/api/predict/image")
 async def predict_image(file: UploadFile = File(...), mode: str = "landmarks"):
-    img = Image.open(io.BytesIO(await file.read())).convert("RGB")
+    data = await file.read(MAX_UPLOAD_BYTES + 1)
+    if len(data) > MAX_UPLOAD_BYTES: raise HTTPException(413, "image too large (max 8 MB)")
+    try:
+        img = Image.open(io.BytesIO(data))
+        if img.width * img.height > MAX_PIXELS: raise HTTPException(413, "image dimensions too large")
+        img.draft("RGB", (1280, 1280))            # cheap JPEG downscale before full decode
+        img = img.convert("RGB")
+    except HTTPException: raise
+    except Exception: raise HTTPException(400, "not a valid image")
     if mode == "pixels":
         b = mnist_bundle(); g = np.array(img.convert("L").resize((28, 28), Image.BILINEAR), float).reshape(1, -1) / 255.0
         z = b["pca"].transform(g); out = {}
